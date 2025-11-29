@@ -1,0 +1,116 @@
+// --- 1. CẤU HÌNH TRÌNH TẠO CLIENT (GENERATOR) ---
+// Phần này báo cho Prisma biết cần tạo ra bộ thư viện "Prisma Client"
+// để Node.js có thể giao tiếp với CSDL.
+generator client {
+  provider = "prisma-client-js"
+  // Kích hoạt các tính năng nâng cao cho Postgres: Tìm kiếm full-text và các tiện ích mở rộng
+  previewFeatures = ["fullTextSearchPostgres", "postgresqlExtensions"]
+}
+
+// --- 2. CẤU HÌNH KẾT NỐI CSDL (DATASOURCE) ---
+// Định nghĩa loại CSDL (PostgreSQL) và đường dẫn kết nối bảo mật
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL") // Đọc URL bảo mật từ file môi trường .env
+}
+
+
+// --- MODEL USER (Người dùng) ---
+// Lưu trữ thông tin đăng nhập và hồ sơ cá nhân
+model User {
+  id             Int      @id @default(autoincrement()) // Khóa chính, tự tăng (1, 2, 3...)
+  email          String   @unique                       // Email đăng nhập (không được trùng)
+  password_hash  String                                 // Mật khẩu đã mã hóa (không lưu text thường)
+  phone_number   String   @unique                       // Số điện thoại (không được trùng)
+  full_name      String?                                // Tên hiển thị (dấu ? cho phép để trống)
+  address        String?                                // Địa chỉ giao hàng (cho phép để trống)
+  avatar_url     String?                                // Link hoặc chuỗi Base64 ảnh đại diện (cho phép để trống)
+  role          String   @default("customer") // Giá trị sẽ là: "admin", "sales", hoặc "customer"
+  created_at     DateTime @default(now())               // Thời điểm tạo tài khoản
+  createdProducts Product[] @relation("ProductCreator")
+
+  // Quan hệ ngược (One-to-Many): Giúp truy xuất nhanh "User này có những đơn hàng nào?"
+  orders    Order[]
+  // Quan hệ ngược: Giúp truy xuất nhanh "Trong giỏ hàng User này có gì?"
+  cartItems CartItem[]
+}
+
+// Thêm model mới
+model Category {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique
+  products  Product[] // Một danh mục có nhiều sản phẩm
+}
+
+// --- MODEL PRODUCT (Sản phẩm) ---
+// Lưu trữ thông tin chi tiết về hàng hóa
+model Product {
+  id                   Int      @id @default(autoincrement())
+  name                 String   
+  description          String?                        // Mô tả ngắn gọn
+  detailed_description String?  @db.Text              // Mô tả chi tiết (dùng @db.Text để lưu văn bản dài không giới hạn)
+  images               String[] @default([])          // Mảng chứa danh sách link ảnh phụ (Gallery)
+  price                Decimal  @db.Decimal(10, 2)    // Giá tiền (Dùng Decimal để tính toán chính xác, 10 số, 2 số thập phân)
+  image_url            String?                        // Ảnh bìa chính của sản phẩm
+  stock_quantity       Int      @default(0)           // Số lượng tồn kho (Mặc định là 0)
+  category_id     Int?     // Có thể để trống (cho các sp cũ chưa có danh mục)
+  category        Category? @relation(fields: [category_id], references: [id])
+  created_at           DateTime @default(now())
+  createdById   Int?      // ID của người tạo (Sales/Admin)
+  createdBy     User?     @relation("ProductCreator", fields: [createdById], references: [id])
+  
+
+  // Quan hệ ngược: Để biết sản phẩm này đã nằm trong những đơn hàng nào
+  orderItems OrderItem[]
+  // Quan hệ ngược: Để biết sản phẩm này đang nằm trong giỏ hàng của ai
+  cartItems  CartItem[]
+}
+
+// --- MODEL ORDER (Đơn hàng) ---
+// Lưu trữ thông tin tổng quan của một lần mua hàng
+model Order {
+  id          Int      @id @default(autoincrement())
+  user_id     Int                                   // Khóa ngoại liên kết với User
+  total_price Decimal  @db.Decimal(10, 2)           // Tổng giá trị đơn hàng
+  status      String   @default("pending")          // Trạng thái đơn (pending, shipping, completed...)
+  order_date  DateTime @default(now())              // Ngày đặt hàng
+
+  // Thiết lập quan hệ: Một Order thuộc về một User cụ thể
+  user User @relation(fields: [user_id], references: [id])
+
+  // Quan hệ: Một Order bao gồm nhiều OrderItem (chi tiết sản phẩm trong đơn)
+  items OrderItem[]
+}
+
+// --- MODEL ORDER_ITEM (Chi tiết đơn hàng) ---
+// Bảng trung gian lưu chi tiết từng món hàng trong một đơn hàng
+// Quan trọng: Lưu lại giá tại thời điểm mua để không bị ảnh hưởng khi giá sản phẩm gốc thay đổi
+model OrderItem {
+  id                Int     @id @default(autoincrement())
+  order_id          Int
+  product_id        Int
+  quantity          Int
+  price_at_purchase Decimal @db.Decimal(10, 2) // Giá "chốt" tại thời điểm mua
+
+  // Các mối quan hệ liên kết
+  order   Order   @relation(fields: [order_id], references: [id])
+  product Product @relation(fields: [product_id], references: [id])
+}
+
+// --- MODEL CART_ITEM (Giỏ hàng) ---
+// Lưu trữ tạm thời các món hàng người dùng định mua
+model CartItem {
+  id         Int @id @default(autoincrement())
+  user_id    Int
+  product_id Int
+  quantity   Int
+
+  // Các mối quan hệ liên kết
+  user    User    @relation(fields: [user_id], references: [id])
+  product Product @relation(fields: [product_id], references: [id])
+
+  // Ràng buộc duy nhất (Composite Unique Key):
+  // Đảm bảo trong giỏ hàng của 1 người, 1 sản phẩm chỉ xuất hiện 1 dòng duy nhất.
+  // Nếu thêm tiếp sản phẩm đó, chỉ cần tăng số lượng (quantity) chứ không tạo dòng mới.
+  @@unique([user_id, product_id])
+}
